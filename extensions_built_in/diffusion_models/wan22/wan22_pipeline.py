@@ -73,6 +73,14 @@ class Wan22Pipeline(WanPipeline):
 
         if isinstance(callback_on_step_end, (PipelineCallback, MultiPipelineCallbacks)):
             callback_on_step_end_tensor_inputs = callback_on_step_end.tensor_inputs
+            
+        if num_frames % self.vae_scale_factor_temporal != 1:
+            num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1
+        num_frames = max(num_frames, 1)
+        
+
+        width = width // (self.vae.config.scale_factor_spatial * 2) * (self.vae.config.scale_factor_spatial * 2)
+        height = height // (self.vae.config.scale_factor_spatial * 2) * (self.vae.config.scale_factor_spatial * 2)
 
         # unload vae and transformer
         vae_device = self.vae.device
@@ -189,6 +197,10 @@ class Wan22Pipeline(WanPipeline):
             boundary_timestep = None
         
         current_model = self.transformer
+        
+        if self._aggressive_offload:
+            # we don't have one loaded yet in aggressive offload mode
+            current_model = None
 
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in enumerate(timesteps):

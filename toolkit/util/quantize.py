@@ -247,6 +247,7 @@ def quantize_model(
             transformer_only=network_config.transformer_only,
             is_transformer=base_model.is_transformer,
             base_model=base_model,
+            is_ara=True,
             **network_kwargs
         )
         network.apply_to(
@@ -261,6 +262,7 @@ def quantize_model(
         base_model.accuracy_recovery_adapter = network
 
         # quantize it
+        lora_exclude_modules = []
         quantization_type = get_qtype(base_model.model_config.qtype)
         for lora_module in tqdm(network.unet_loras, desc="Attaching quantization"):
             # the lora has already hijacked the original module
@@ -271,10 +273,20 @@ def quantize_model(
                 param.requires_grad = False
             quantize(orig_module, weights=quantization_type)
             freeze(orig_module)
+            module_name = lora_module.lora_name.replace('$$', '.').replace('transformer.', '')
+            lora_exclude_modules.append(module_name)
             if base_model.model_config.low_vram:
                 # move it back to cpu
                 orig_module.to("cpu")
-        
+        pass
+        # quantize additional layers
+        print_acc(" - quantizing additional layers")
+        quantization_type = get_qtype('uint8')
+        quantize(
+            model_to_quantize,
+            weights=quantization_type,
+            exclude=lora_exclude_modules
+        )
     else:
         # quantize model the original way without an accuracy recovery adapter
         # move and quantize only certain pieces at a time.
@@ -290,14 +302,14 @@ def quantize_model(
             f" - quantizing {len(all_blocks)} transformer blocks"
         )
         for block in tqdm(all_blocks):
-            block.to(base_model.device_torch, dtype=base_model.torch_dtype)
+            block.to(base_model.device_torch, dtype=base_model.torch_dtype, non_blocking=True)
             quantize(block, weights=quantization_type)
             freeze(block)
-            block.to("cpu")
+            block.to("cpu", non_blocking=True)
 
         # todo, on extras find a universal way to quantize them on device and move them back to their original
         # device without having to move the transformer blocks to the device first
         base_model.print_and_status_update(" - quantizing extras")
-        model_to_quantize.to(base_model.device_torch, dtype=base_model.torch_dtype)
+        # model_to_quantize.to(base_model.device_torch, dtype=base_model.torch_dtype)
         quantize(model_to_quantize, weights=quantization_type)
         freeze(model_to_quantize)
